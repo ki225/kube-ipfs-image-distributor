@@ -1,0 +1,8 @@
+kubo_v0.31.0_linux-amd64.tar.gz
+dist/
+oci_image/
+data/
+cni-plugins-linux-amd64-v1.3.0.tgz
+go.sum
+go.mod
+configs/

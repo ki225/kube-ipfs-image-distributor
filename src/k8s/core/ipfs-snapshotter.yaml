@@ -1,0 +1,179 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ipfs-snapshotter
+  namespace: ipfs-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ipfs-snapshotter
+rules:
+- apiGroups: [""]
+  resources: ["nodes", "pods", "configmaps"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["events"]
+  verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ipfs-snapshotter
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ipfs-snapshotter
+subjects:
+- kind: ServiceAccount
+  name: ipfs-snapshotter
+  namespace: ipfs-system
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: ipfs-snapshotter
+  namespace: ipfs-system
+  labels:
+    app: ipfs-snapshotter
+spec:
+  selector:
+    matchLabels:
+      app: ipfs-snapshotter
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app: ipfs-snapshotter
+    spec:
+      serviceAccountName: ipfs-snapshotter
+      hostNetwork: true
+      hostPID: true
+      priorityClassName: system-node-critical
+      tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule
+      - key: node-role.kubernetes.io/master
+        operator: Exists
+        effect: NoSchedule
+      nodeSelector:
+        kubernetes.io/os: linux
+      initContainers:
+      - name: install-plugin
+        image: alpine:3.18
+        command:
+        - sh
+        - -c
+        - |
+          set -e
+          echo "📦 Installing IPFS snapshotter plugin..."
+          
+          # Create directories
+          mkdir -p /host/opt/cni/bin
+          mkdir -p /host/var/lib/containerd/io.containerd.snapshotter.v1.ipfs
+          mkdir -p /host/run/containerd
+          
+          # Copy snapshotter binary (assumes it's in the image)
+          if [ -f /usr/local/bin/ipfs-snapshotter ]; then
+            cp /usr/local/bin/ipfs-snapshotter /host/usr/local/bin/
+            chmod +x /host/usr/local/bin/ipfs-snapshotter
+            echo "✅ Snapshotter binary installed"
+          else
+            echo "⚠️  Snapshotter binary not found in image"
+          fi
+          
+          # Set permissions
+          chmod 755 /host/var/lib/containerd/io.containerd.snapshotter.v1.ipfs
+          
+          echo "✅ Installation complete"
+        volumeMounts:
+        - name: host-root
+          mountPath: /host
+        securityContext:
+          privileged: true
+      containers:
+      - name: ipfs-snapshotter
+        image: okii225/ipfs-snapshotter:latest
+        command:
+        - /usr/local/bin/ipfs-snapshotter
+        args:
+        - --address=/run/containerd/ipfs-snapshotter.sock
+        - --root=/var/lib/containerd/io.containerd.snapshotter.v1.ipfs
+        - --log-level=info
+        env:
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+        - name: IPFS_API
+          value: "http://ipfs-api.ipfs-system.svc.cluster.local:5001"
+        ports:
+        - name: metrics
+          containerPort: 9090
+          protocol: TCP
+        livenessProbe:
+          exec:
+            command:
+            - sh
+            - -c
+            - test -S /run/containerd/ipfs-snapshotter.sock
+          initialDelaySeconds: 10
+          periodSeconds: 30
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          exec:
+            command:
+            - sh
+            - -c
+            - test -S /run/containerd/ipfs-snapshotter.sock
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        volumeMounts:
+        - name: containerd-root
+          mountPath: /var/lib/containerd
+          mountPropagation: Bidirectional
+        - name: containerd-run
+          mountPath: /run/containerd
+          mountPropagation: Bidirectional
+        - name: config
+          mountPath: /etc/ipfs-snapshotter
+          readOnly: true
+        securityContext:
+          privileged: true
+          capabilities:
+            add:
+            - SYS_ADMIN
+            - DAC_OVERRIDE
+      volumes:
+      - name: host-root
+        hostPath:
+          path: /
+          type: Directory
+      - name: containerd-root
+        hostPath:
+          path: /var/lib/containerd
+          type: DirectoryOrCreate
+      - name: containerd-run
+        hostPath:
+          path: /run/containerd
+          type: DirectoryOrCreate
+      - name: config
+        configMap:
+          name: ipfs-config
+          items:
+          - key: snapshotter-config.yaml
+            path: config.yaml

@@ -1,0 +1,80 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ipfs-config
+  namespace: ipfs-system
+data:
+  ipfs-config.json: |
+    {
+      "API": {
+        "HTTPHeaders": {
+          "Access-Control-Allow-Origin": ["*"],
+          "Access-Control-Allow-Methods": ["GET", "POST", "PUT", "DELETE"],
+          "Access-Control-Allow-Headers": ["Authorization", "Content-Type"]
+        }
+      },
+      "Addresses": {
+        "API": "/ip4/0.0.0.0/tcp/5001",
+        "Gateway": "/ip4/0.0.0.0/tcp/8080",
+        "Swarm": [
+          "/ip4/0.0.0.0/tcp/4001",
+          "/ip4/0.0.0.0/udp/4001/quic"
+        ]
+      },
+      "Bootstrap": [
+        "/dnsaddr/bootstrap.libp2p.io/p2p/QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN",
+        "/dnsaddr/bootstrap.libp2p.io/p2p/QmQCU2EcMqAqQPR2i9bChDtGNJchTbq5TbXJJ16u19uLTa",
+        "/dnsaddr/bootstrap.libp2p.io/p2p/QmbLHAnMoJPWSCR5Zhtx6BHJX9KiKNN6tpvbUcqanj75Nb",
+        "/dnsaddr/bootstrap.libp2p.io/p2p/QmcZf59bWwK5XFi76CZX8cbJ4BhTzzA3gU1ZjYZcYW3dwt"
+      ],
+      "Datastore": {
+        "StorageMax": "100GB",
+        "StorageGCWatermark": 90,
+        "GCPeriod": "1h"
+      },
+      "Discovery": {
+        "MDNS": {
+          "Enabled": true,
+          "Interval": 10
+        }
+      },
+      "Gateway": {
+        "HTTPHeaders": {
+          "Access-Control-Allow-Origin": ["*"],
+          "Access-Control-Allow-Methods": ["GET"]
+        },
+        "PathPrefixes": [],
+        "RootRedirect": "",
+        "Writable": false,
+        "NoFetch": false
+      },
+      "Swarm": {
+        "ConnMgr": {
+          "HighWater": 900,
+          "LowWater": 600,
+          "GracePeriod": "20s",
+          "Type": "basic"
+        }
+      }
+    }
+
+  snapshotter-config.yaml: |
+    # IPFS Snapshotter Configuration
+    ipfs_api_endpoints:
+      - http://ipfs-api.ipfs-system.svc.cluster.local:5001
+      - http://ipfs-node-0.ipfs-node.ipfs-system.svc.cluster.local:5001
+      - http://ipfs-node-1.ipfs-node.ipfs-system.svc.cluster.local:5001
+      - http://ipfs-node-2.ipfs-node.ipfs-system.svc.cluster.local:5001
+    
+    # Retry configuration
+    retry_attempts: 3
+    retry_delay_seconds: 2
+    retry_backoff_multiplier: 2
+    
+    # Cache settings
+    cache_dir: /var/lib/containerd/io.containerd.snapshotter.v1.ipfs/cache
+    max_cache_size_gb: 50
+    
+    # Logging
+    log_level: info
+    log_file: /var/log/ipfs-snapshotter.log

@@ -1,0 +1,31 @@
+# Version Test v2 - 版本測試 v2
+# 用於測試：與 v1 共享大部分基礎層，但有些修改
+FROM alpine:3.18
+
+# 共享的基礎層（與 v1 相同）
+RUN apk add --no-cache bash curl jq
+
+# v2 新增的工具（產生新層）
+RUN apk add --no-cache wget netcat-openbsd
+
+# v2 特定的內容
+RUN echo "VERSION=2.0.0" > /etc/app-version && \
+    echo "This is version 2.0.0 of the test application" > /app/README.txt && \
+    echo "New features added in v2" >> /app/README.txt && \
+    mkdir -p /app
+
+# v2 特定的應用文件（功能增強）
+RUN echo '#!/bin/bash\n\
+echo "Application Version: $(cat /etc/app-version)"\n\
+echo "Features in v2:"\n\
+echo "  - Basic functionality (from v1)"\n\
+echo "  - Health check endpoint (from v1)"\n\
+echo "  - NEW: Advanced monitoring"\n\
+echo "  - NEW: Enhanced logging"\n\
+cat /app/README.txt\n\
+tail -f /dev/null' > /app/start.sh && \
+    chmod +x /app/start.sh
+
+WORKDIR /app
+
+CMD ["/app/start.sh"]

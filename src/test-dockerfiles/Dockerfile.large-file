@@ -1,0 +1,39 @@
+# Large File Test - 大文件測試 (~200 MB)
+# 用於測試：大文件層的 IPFS 分塊下載和重組
+FROM alpine:3.18
+
+# 安裝基礎工具
+RUN apk add --no-cache bash
+
+# 創建多個不同大小的測試文件
+RUN mkdir -p /data && \
+    dd if=/dev/urandom of=/data/file-50mb.bin bs=1M count=50 && \
+    dd if=/dev/urandom of=/data/file-100mb.bin bs=1M count=100 && \
+    echo "Created large test files" > /data/README.txt
+
+# 創建檔案清單
+RUN ls -lh /data/ > /data/file-list.txt && \
+    du -sh /data/* >> /data/file-list.txt
+
+# 創建驗證腳本
+RUN echo '#!/bin/bash\n\
+echo "=== Large File Test Image ==="\n\
+echo ""\n\
+echo "Files in /data:"\n\
+cat /data/file-list.txt\n\
+echo ""\n\
+echo "Verifying file integrity..."\n\
+if [ -f /data/file-50mb.bin ] && [ -f /data/file-100mb.bin ]; then\n\
+    echo "[OK] All large files present"\n\
+    echo "50MB file: $(md5sum /data/file-50mb.bin | cut -d\" \" -f1)"\n\
+    echo "100MB file: $(md5sum /data/file-100mb.bin | cut -d\" \" -f1)"\n\
+else\n\
+    echo "[ERROR] Files missing!"\n\
+    exit 1\n\
+fi\n\
+echo ""\n\
+echo "Container ready. Keeping alive..."\n\
+tail -f /dev/null' > /verify.sh && \
+    chmod +x /verify.sh
+
+CMD ["/verify.sh"]

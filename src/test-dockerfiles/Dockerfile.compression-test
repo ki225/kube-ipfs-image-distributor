@@ -1,0 +1,43 @@
+# Compression Test - 壓縮測試
+# 用於測試：可壓縮 vs 不可壓縮內容的 IPFS 傳輸效率
+FROM alpine:3.18
+
+RUN apk add --no-cache bash
+
+# 創建高度可壓縮的文本文件（重複內容）
+RUN mkdir -p /data/compressible && \
+    for i in $(seq 1 1000); do \
+        echo "This is a repeated line for compression testing. Line number: $i" >> /data/compressible/text-file.txt; \
+    done && \
+    # 複製多次以增大文件
+    cat /data/compressible/text-file.txt /data/compressible/text-file.txt > /data/compressible/doubled.txt && \
+    cat /data/compressible/doubled.txt /data/compressible/doubled.txt > /data/compressible/large-text.txt
+
+# 創建不可壓縮的隨機二進制文件
+RUN mkdir -p /data/incompressible && \
+    dd if=/dev/urandom of=/data/incompressible/random-20mb.bin bs=1M count=20
+
+# 創建分析腳本
+RUN echo '#!/bin/bash\n\
+echo "=== Compression Test Image ==="\n\
+echo ""\n\
+echo "Compressible text files:"\n\
+ls -lh /data/compressible/\n\
+echo ""\n\
+echo "Incompressible binary files:"\n\
+ls -lh /data/incompressible/\n\
+echo ""\n\
+echo "Testing compression ratios..."\n\
+cd /data/compressible\n\
+gzip -c large-text.txt > large-text.txt.gz\n\
+ORIGINAL_SIZE=$(stat -c%s large-text.txt)\n\
+COMPRESSED_SIZE=$(stat -c%s large-text.txt.gz)\n\
+RATIO=$((100 - (COMPRESSED_SIZE * 100 / ORIGINAL_SIZE)))\n\
+echo "Text compression ratio: ${RATIO}%"\n\
+rm large-text.txt.gz\n\
+echo ""\n\
+echo "Container ready."\n\
+tail -f /dev/null' > /test.sh && \
+    chmod +x /test.sh
+
+CMD ["/test.sh"]

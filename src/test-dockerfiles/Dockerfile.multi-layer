@@ -1,0 +1,39 @@
+# Multi-Layer Test - 多層測試
+# 用於測試：多層映像的去重和並行下載
+FROM alpine:3.18
+
+# Layer 1: 基礎工具
+RUN apk add --no-cache bash curl && \
+    echo "Layer 1: Base tools installed" > /layer-info.txt
+
+# Layer 2: 網絡工具
+RUN apk add --no-cache wget netcat-openbsd && \
+    echo "Layer 2: Network tools installed" >> /layer-info.txt
+
+# Layer 3: 開發工具
+RUN apk add --no-cache git jq && \
+    echo "Layer 3: Dev tools installed" >> /layer-info.txt
+
+# Layer 4: 創建大文件（測試大層下載）
+RUN dd if=/dev/zero of=/test-10mb.bin bs=1M count=10 && \
+    echo "Layer 4: Created 10MB test file" >> /layer-info.txt
+
+# Layer 5: 創建多個小文件
+RUN mkdir -p /test-files && \
+    for i in $(seq 1 100); do echo "Test file $i" > /test-files/file-$i.txt; done && \
+    echo "Layer 5: Created 100 small files" >> /layer-info.txt
+
+# Layer 6: 添加標記和腳本
+RUN echo '#!/bin/bash\n\
+echo "=== IPFS Multi-Layer Test Image ==="\n\
+echo ""\n\
+cat /layer-info.txt\n\
+echo ""\n\
+echo "File count: $(find /test-files -type f | wc -l)"\n\
+echo "Large file size: $(ls -lh /test-10mb.bin | awk '\''{print $5}'\'')"\n\
+echo ""\n\
+echo "Keeping container alive..."\n\
+tail -f /dev/null' > /test.sh && \
+    chmod +x /test.sh
+
+CMD ["/test.sh"]

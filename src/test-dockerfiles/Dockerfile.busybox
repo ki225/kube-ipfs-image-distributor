@@ -1,0 +1,11 @@
+# BusyBox - 最小化測試映像（約 1-2 MB）
+FROM busybox:latest
+
+# 創建簡單的網頁伺服器
+RUN mkdir -p /www && \
+    echo '<html><body><h1>BusyBox from IPFS</h1><p>Minimal test image (~1MB)</p></body></html>' > /www/index.html
+
+# 使用 busybox 內建的 httpd
+EXPOSE 8080
+
+CMD ["httpd", "-f", "-v", "-p", "8080", "-h", "/www"]

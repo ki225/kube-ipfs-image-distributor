@@ -1,0 +1,35 @@
+# Ubuntu with Tools - 中型測試 (~100 MB)
+# 用於測試：較大映像的分層下載
+FROM ubuntu:22.04
+
+# 避免互動式提示
+ENV DEBIAN_FRONTEND=noninteractive
+
+# 第一層：基礎更新
+RUN apt-get update && apt-get install -y \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# 第二層：網絡工具
+RUN apt-get update && apt-get install -y \
+    curl \
+    wget \
+    net-tools \
+    iputils-ping \
+    && rm -rf /var/lib/apt/lists/*
+
+# 第三層：開發工具
+RUN apt-get update && apt-get install -y \
+    git \
+    vim \
+    jq \
+    && rm -rf /var/lib/apt/lists/*
+
+# 創建測試標記
+RUN echo "Ubuntu Tools Image for IPFS Testing" > /etc/ipfs-test-marker && \
+    echo "Build: $(date)" >> /etc/ipfs-test-marker && \
+    echo "Hostname: $(hostname)" >> /etc/ipfs-test-marker
+
+WORKDIR /workspace
+
+CMD ["bash", "-c", "cat /etc/ipfs-test-marker && tail -f /dev/null"]

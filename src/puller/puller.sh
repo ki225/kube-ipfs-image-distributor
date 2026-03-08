@@ -4,9 +4,11 @@
 set -e
 
 IMAGE_NAME=${1}
-REGISTRY_FILE=${REGISTRY_FILE:-"./configs/registry.json"}
 IPFS_API=${IPFS_API:-"http://localhost:5001"}
 OUTPUT_DIR=${OUTPUT_DIR:-"/tmp/ipfs-images"}
+CONTAINERD_ADDRESS=${CONTAINERD_ADDRESS:-"/run/containerd/containerd.sock"}
+CONTAINERD_NAMESPACE=${CONTAINERD_NAMESPACE:-"k8s.io"}
+REGISTRY_API=${REGISTRY_API:-"http://image-builder.image-p2p.svc.cluster.local:8080/api/v1"}
 
 # IPFS 下載函數 (含重試機制)
 download_from_ipfs() {
@@ -39,9 +41,9 @@ fi
 
 echo "[INFO] Pulling image: $IMAGE_NAME"
 
-# 1. 從 registry 取得 manifest CID
+# 1. 從 registry API 取得 manifest CID
 echo "[INFO] Resolving image from registry..."
-MANIFEST_CID=$(jq -r --arg img "$IMAGE_NAME" '.images[$img] // empty' "$REGISTRY_FILE")
+MANIFEST_CID=$(curl -fsS --get --data-urlencode "image=${IMAGE_NAME}" "${REGISTRY_API}/images/resolve" | jq -r '.manifest_cid // empty')
 
 if [ -z "$MANIFEST_CID" ]; then
     echo "[ERROR] Image not found in registry: $IMAGE_NAME"
@@ -194,15 +196,20 @@ tar -tf "$TAR_FILE" | grep -E 'manifest.json|repositories|config.json' || {
 echo "[INFO] Tar file size:"
 du -h "$TAR_FILE"
 
-# 7. 匯入 Docker
-echo "[INFO] Loading into Docker..."
-docker load -i "$TAR_FILE"
+# 7. 匯入 containerd
+echo "[INFO] Loading into containerd..."
+if [ ! -S "$CONTAINERD_ADDRESS" ]; then
+    echo "[ERROR] containerd socket not found: $CONTAINERD_ADDRESS"
+    exit 1
+fi
+
+ctr --address "$CONTAINERD_ADDRESS" --namespace "$CONTAINERD_NAMESPACE" images import "$TAR_FILE"
 
 if [ $? -eq 0 ]; then
     echo "[OK] Image pulled successfully: $IMAGE_NAME"
 else
-    echo "[ERROR] Docker load failed. Check manifest.json format."
+    echo "[ERROR] containerd import failed. Check manifest.json format."
     exit 1
 fi
 
-echo "[OK] Done! You can now use: docker run $IMAGE_NAME"
+echo "[OK] Done! Image is available in containerd namespace: $CONTAINERD_NAMESPACE"

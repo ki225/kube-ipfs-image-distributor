@@ -6,12 +6,15 @@ import json
 import time
 import os
 import requests
+from registry_client import RegistryClient
 from kubernetes import client, config, watch
 
 class IPFSImageController:
-    def __init__(self, registry_path='/etc/ipfs-registry/registry.json', 
+    def __init__(self, registry_api='http://image-builder.image-p2p.svc.cluster.local:8080/api/v1',
                  ipfs_api='http://localhost:5001'):
-        self.registry_path = registry_path
+        self.registry_api = registry_api.rstrip('/')
+        self.ipfs_api = ipfs_api
+        self.registry = RegistryClient(self.registry_api)
         # 支援多個 IPFS endpoints 以實現高可用性
         self.ipfs_endpoints = [
             ipfs_api,
@@ -20,7 +23,6 @@ class IPFSImageController:
             'http://ipfs-gateway:8080'
         ]
         self.v1 = None
-        self.registry_cache = {}
         
         # 載入 Kubernetes 配置
         try:
@@ -31,19 +33,16 @@ class IPFSImageController:
         self.v1 = client.CoreV1Api()
         
     def load_registry(self):
-        """載入註冊表"""
+        """檢查共享 registry API"""
         try:
-            with open(self.registry_path, 'r') as f:
-                self.registry_cache = json.load(f)
-                print(f"✅ Registry loaded: {len(self.registry_cache.get('images', {}))} images")
+            payload = self.registry.ping()
+            print(f"✅ Registry API reachable: {len(payload.get('items', []))} images")
         except Exception as e:
-            print(f"⚠️  Failed to load registry: {e}")
-            self.registry_cache = {'images': {}, 'layers': {}}
+            print(f"⚠️  Failed to reach registry API: {e}")
     
     def resolve_image(self, image_name):
         """解析映像到 CID"""
-        images = self.registry_cache.get('images', {})
-        return images.get(image_name)
+        return self.registry.resolve_image(image_name)
     
     def fetch_manifest(self, cid):
         """從 IPFS 獲取 manifest (支援多節點 failover)"""
@@ -134,7 +133,10 @@ class IPFSImageController:
         if not manifest:
             return
         
-        layer_cids = manifest.get('layers', [])
+        layer_cids = [
+            layer.get('Hash', layer) if isinstance(layer, dict) else layer
+            for layer in manifest.get('layers', [])
+        ]
         print(f"   Layers: {len(layer_cids)}")
         
         # 預取 layers
@@ -168,7 +170,7 @@ class IPFSImageController:
     def run(self):
         """運行 controller"""
         print("🚀 IPFS Image Controller Starting...")
-        print(f"   Registry: {self.registry_path}")
+        print(f"   Registry API: {self.registry_api}")
         print(f"   IPFS API: {self.ipfs_api}")
         
         # 載入註冊表
@@ -187,10 +189,10 @@ class IPFSImageController:
         self.watch_pods()
 
 def main():
-    registry_path = os.getenv('REGISTRY_PATH', '/etc/ipfs-registry/registry.json')
+    registry_api = os.getenv('REGISTRY_API', 'http://image-builder.image-p2p.svc.cluster.local:8080/api/v1')
     ipfs_api = os.getenv('IPFS_API', 'http://localhost:5001')
     
-    controller = IPFSImageController(registry_path, ipfs_api)
+    controller = IPFSImageController(registry_api, ipfs_api)
     controller.run()
 
 if __name__ == '__main__':

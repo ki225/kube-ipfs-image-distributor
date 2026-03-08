@@ -1,6 +1,7 @@
 # kube-ipfs-image-distributor
 
 This system is an image distribution middleware for Kubernetes that combines a metadata server with P2P layer distribution. It stores shared image metadata in PostgreSQL, keeps image content in IPFS, and lets cluster nodes import layers through the puller path so images can be distributed without relying only on a centralized container registry.
+
 ## Architecture
 
 ```mermaid
@@ -18,8 +19,8 @@ flowchart LR
 ```
 
 ## Prerequisites
-- Ubuntu
-- kind: v0.31.0-alpha+c61ae328d3d8cd go1.24.6 linux/amd64
+- Ubuntu 24.04
+- kind: v0.31.0
 - kubectl
   - Client Version: v1.34.2
   - Kustomize Version: v5.7.1
@@ -32,10 +33,10 @@ flowchart LR
   `docker`, `kind`, and `kubectl` must already be available on the host.
 2. start the full system
   ```sh
-  chmod +x ./startup.sh
-  ./startup.sh
+  chmod +x ./setup.sh
+  ./setup.sh
   ```
-3. if you rebuild images later, reload and restart only the affected workloads
+1. if you rebuild images later, reload and restart only the affected workloads
   ```sh
   kind load docker-image myrepo/image-builder:latest --name image-p2p
   kind load docker-image myrepo/image-controller:latest --name image-p2p
@@ -151,44 +152,3 @@ kubectl logs -n image-p2p deployment/image-builder
 kubectl logs -n image-p2p daemonset/image-puller
 curl http://localhost:18080/api/v1/images
 ```
-
-
-
-## 專案背景
-
-在 Kubernetes 環境中，容器映像 (container image) 通常透過集中式 Registry（如 Docker Hub、ECR、GCR）進行分發。
-然而這種模式存在以下問題：
-
-* **集中瓶頸**：所有節點都必須從同一 Registry 拉取映像，流量大時效能下降。
-* **缺乏跨節點快取**：即使同一個 image 在不同 node 上被重複下載，彼此之間無法共享。
-* **啟動延遲**：當多個 Pod 同時啟動時，registry 壓力過大，導致 Pod 啟動延遲。
-
-| 特性         | 集中式 Registry (e.g. Docker Hub, ECR) | 分散式 IPFS (本專案方式)                      |
-| ---------- | ----------------------------------- | ------------------------------------- |
-| **下載模式**   | 所有節點都連到同一 registry 拉取               | 節點之間可 P2P 傳遞 layers                   |
-| **快取機制**   | 僅限本機快取                              | 多節點共享快取，自動分發                          |
-| **效能瓶頸**   | registry 容量 / 頻寬受限，流量大時延遲高          | 第一次下載慢，但之後靠 P2P 加速                    |
-| **一致性驗證**  | 透過 registry metadata                | IPFS CID 天然保證內容完整性                    |
-| **高可用性**   | 需要設置鏡像站或多區部署                        | 任一節點都能成為種子，天然高可用                      |
-| **K8s 整合** | 原生支援 `imagePullPolicy`              | 需透過 manifest.json + Puller/CRI plugin |
-| **安全性**    | 依賴 registry ACL / IAM               | 內容可驗證，但需額外做權限控管                       |
-
-
-為了解決這些問題，本專案利用 **IPFS (InterPlanetary File System)** 提供去中心化的映像快取與分發，確保：
-
-* **分散式下載**：多節點可互相交換映像層（layers）。
-* **一致性驗證**：CID（內容可尋址 ID）保證映像層完整性。
-* **整合 Kubernetes**：由 kubelet/containerd 觸發映像需求，自動透過 IPFS 獲取。
-
-
-
-## 專案簡介
-一個基於 IPFS 的 Kubernetes 容器映像去中心化分發系統，提供高效、可靠且經濟的映像快取與分發解決方案。特色:
-
-
-- **去中心化儲存**: 基於 IPFS 網路，無單點故障風險
-- **智能去重**: 自動識別相同 layers，避免重複儲存和傳輸
-- **分層快取**: 熱門 base layers 優先快取，提升拉取速度
-- **無縫整合**: 與 Kubernetes 和 containerd 深度整合
-- **容錯機制**: 多重 fallback 策略確保高可用性
-- **成本優化**: 大幅減少帶寬使用和儲存成本

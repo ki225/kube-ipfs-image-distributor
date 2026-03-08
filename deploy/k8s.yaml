@@ -1,0 +1,506 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: image-p2p
+  labels:
+    app.kubernetes.io/name: image-p2p
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: image-p2p-postgres
+  namespace: image-p2p
+type: Opaque
+stringData:
+  POSTGRES_DB: image_p2p
+  POSTGRES_USER: image_p2p
+  POSTGRES_PASSWORD: image_p2p
+  DATABASE_URL: postgresql://image_p2p:image_p2p@postgres.image-p2p.svc.cluster.local:5432/image_p2p
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: image-p2p
+  labels:
+    app: postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 5432
+              name: postgres
+          env:
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: image-p2p-postgres
+                  key: POSTGRES_DB
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: image-p2p-postgres
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: image-p2p-postgres
+                  key: POSTGRES_PASSWORD
+          volumeMounts:
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: postgres-data
+          hostPath:
+            path: /var/lib/postgres-image-p2p
+            type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: image-p2p
+spec:
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: image-p2p-config
+  namespace: image-p2p
+data:
+  IPFS_API: http://ipfs-api.image-p2p.svc.cluster.local:5001
+  CONTROLLER_ADDR: http://image-controller.image-p2p.svc.cluster.local:8080
+  REGISTRY_API: http://image-builder.image-p2p.svc.cluster.local:8080/api/v1
+  BUILDKIT_HOST: tcp://127.0.0.1:1234
+  JOBS_ROOT: /var/lib/image-builder/jobs
+  CONTAINERD_ADDRESS: /run/containerd/containerd.sock
+  CONTAINERD_NAMESPACE: k8s.io
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: image-controller
+  namespace: image-p2p
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: image-controller
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "nodes"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: image-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: image-controller
+subjects:
+  - kind: ServiceAccount
+    name: image-controller
+    namespace: image-p2p
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: image-controller
+  namespace: image-p2p
+  labels:
+    app: image-controller
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: image-controller
+  template:
+    metadata:
+      labels:
+        app: image-controller
+    spec:
+      serviceAccountName: image-controller
+      containers:
+        - name: controller
+          image: myrepo/image-controller:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+              name: http
+          env:
+            - name: REGISTRY_API
+              valueFrom:
+                configMapKeyRef:
+                  name: image-p2p-config
+                  key: REGISTRY_API
+            - name: IPFS_API
+              valueFrom:
+                configMapKeyRef:
+                  name: image-p2p-config
+                  key: IPFS_API
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: image-controller
+  namespace: image-p2p
+spec:
+  selector:
+    app: image-controller
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: image-builder
+  namespace: image-p2p
+  labels:
+    app: image-builder
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: image-builder
+  template:
+    metadata:
+      labels:
+        app: image-builder
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: builder
+          image: myrepo/image-builder:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+              name: http
+          env:
+            - name: IPFS_API
+              valueFrom:
+                configMapKeyRef:
+                  name: image-p2p-config
+                  key: IPFS_API
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: image-p2p-postgres
+                  key: DATABASE_URL
+            - name: BUILDKIT_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: image-p2p-config
+                  key: BUILDKIT_HOST
+            - name: JOBS_ROOT
+              valueFrom:
+                configMapKeyRef:
+                  name: image-p2p-config
+                  key: JOBS_ROOT
+            - name: BUILDER_HOST
+              value: 0.0.0.0
+            - name: BUILDER_PORT
+              value: "8080"
+          volumeMounts:
+            - name: builder-state
+              mountPath: /var/lib/image-builder
+          readinessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+        - name: buildkit
+          image: moby/buildkit:latest
+          args:
+            - --addr
+            - tcp://0.0.0.0:1234
+            - --root
+            - /var/lib/buildkit
+          ports:
+            - containerPort: 1234
+              name: buildkit
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: build-cache
+              mountPath: /var/lib/buildkit
+          readinessProbe:
+            tcpSocket:
+              port: buildkit
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: buildkit
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+      volumes:
+        - name: builder-state
+          emptyDir: {}
+        - name: build-cache
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: image-builder
+  namespace: image-p2p
+spec:
+  selector:
+    app: image-builder
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: image-puller
+  namespace: image-p2p
+  labels:
+    app: image-puller
+spec:
+  selector:
+    matchLabels:
+      app: image-puller
+  template:
+    metadata:
+      labels:
+        app: image-puller
+    spec:
+      hostNetwork: true
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: puller
+          image: myrepo/image-puller:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: IPFS_API
+              valueFrom:
+                configMapKeyRef:
+                  name: image-p2p-config
+                  key: IPFS_API
+            - name: REGISTRY_API
+              valueFrom:
+                configMapKeyRef:
+                  name: image-p2p-config
+                  key: REGISTRY_API
+            - name: CONTAINERD_ADDRESS
+              valueFrom:
+                configMapKeyRef:
+                  name: image-p2p-config
+                  key: CONTAINERD_ADDRESS
+            - name: CONTAINERD_NAMESPACE
+              valueFrom:
+                configMapKeyRef:
+                  name: image-p2p-config
+                  key: CONTAINERD_NAMESPACE
+          volumeMounts:
+            - name: containerd-sock
+              mountPath: /run/containerd/containerd.sock
+            - name: image-cache
+              mountPath: /var/lib/image-p2p
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: containerd-sock
+          hostPath:
+            path: /run/containerd/containerd.sock
+            type: Socket
+        - name: image-cache
+          hostPath:
+            path: /var/lib/image-p2p
+            type: DirectoryOrCreate
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: ipfs
+  namespace: image-p2p
+  labels:
+    app: ipfs
+spec:
+  selector:
+    matchLabels:
+      app: ipfs
+  template:
+    metadata:
+      labels:
+        app: ipfs
+    spec:
+      hostNetwork: true
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: ipfs
+          image: ipfs/kubo:v0.31.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 4001
+              name: swarm-tcp
+              protocol: TCP
+            - containerPort: 4001
+              name: swarm-udp
+              protocol: UDP
+            - containerPort: 5001
+              name: api
+              protocol: TCP
+            - containerPort: 8080
+              name: gateway
+              protocol: TCP
+          env:
+            - name: IPFS_PATH
+              value: /data/ipfs
+          volumeMounts:
+            - name: ipfs-data
+              mountPath: /data/ipfs
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 2Gi
+      volumes:
+        - name: ipfs-data
+          hostPath:
+            path: /var/lib/ipfs
+            type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ipfs-api
+  namespace: image-p2p
+spec:
+  selector:
+    app: ipfs
+  ports:
+    - name: api
+      port: 5001
+      targetPort: 5001
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ipfs-gateway
+  namespace: image-p2p
+spec:
+  selector:
+    app: ipfs
+  ports:
+    - name: gateway
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ipfs-swarm
+  namespace: image-p2p
+spec:
+  selector:
+    app: ipfs
+  ports:
+    - name: swarm-tcp
+      port: 4001
+      targetPort: 4001
+      protocol: TCP
+    - name: swarm-udp
+      port: 4001
+      targetPort: 4001
+      protocol: UDP

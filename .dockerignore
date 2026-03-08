@@ -7,7 +7,6 @@ README.md
 .DS_Store
 *.md
 test-dockerfiles
-src
 configs
 data
 .vscode
